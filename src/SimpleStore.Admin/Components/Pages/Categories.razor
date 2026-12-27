@@ -1,0 +1,214 @@
+@page "/categories"
+@attribute [Authorize(Roles = "Admin")]
+@inject ICatalogApiClient Catalog
+
+<PageTitle>Categories</PageTitle>
+
+<header class="page-header">
+    <div>
+        <h1>Categories</h1>
+        <p class="page-subtitle">Organize products into browsable groups.</p>
+    </div>
+</header>
+
+@if (!string.IsNullOrWhiteSpace(message))
+{
+    <div class="alert alert-info" role="alert">@message</div>
+}
+
+<div class="row g-3">
+    <div class="col-lg-4">
+        <div class="card shadow-sm border-0">
+            <div class="card-body">
+                <h5 class="card-title">@(editingId is null ? "Create Category" : "Edit Category")</h5>
+                <div class="mb-3">
+                    <label class="form-label">Name</label>
+                    <InputText class="form-control" @bind-Value="form.Name" />
+                </div>
+                <div class="mb-3">
+                    <label class="form-label">Description</label>
+                    <InputTextArea class="form-control" rows="4" @bind-Value="form.Description" />
+                </div>
+                <div class="d-flex gap-2">
+                    <button class="btn btn-primary" @onclick="SaveAsync">Save</button>
+                    @if (editingId is not null)
+                    {
+                        <button class="btn btn-outline-secondary" @onclick="ResetForm">Cancel</button>
+                    }
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-lg-8">
+        <div class="card shadow-sm border-0">
+            <div class="card-body table-responsive">
+                <table class="table align-middle">
+                    <thead>
+                        <tr>
+                            <th>Name</th>
+                            <th>Description</th>
+                            <th>Products</th>
+                            <th class="text-end">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var category in categories)
+                        {
+                            <tr>
+                                <td>@category.Name</td>
+                                <td>@category.Description</td>
+                                <td>@category.ProductCount</td>
+                                <td class="text-end">
+                                    <button class="btn btn-sm btn-outline-primary me-2" @onclick="() => Edit(category)">Edit</button>
+                                    <button class="btn btn-sm btn-outline-danger" @onclick="() => DeleteAsync(category.Id)" disabled="@(category.ProductCount > 0)">Delete</button>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+                <small class="text-muted">Delete is disabled when the category still has products.</small>
+
+                @if (totalPages > 1)
+                {
+                    <nav aria-label="Categories pagination" class="mt-3">
+                        <ul class="pagination justify-content-end mb-0">
+                            <li class="page-item @(currentPage > 1 ? "" : "disabled")">
+                                <button type="button" class="page-link" @onclick="PreviousPage" disabled="@(currentPage <= 1)">Previous</button>
+                            </li>
+                            <li class="page-item disabled">
+                                <span class="page-link">Page @currentPage of @totalPages</span>
+                            </li>
+                            <li class="page-item @(currentPage < totalPages ? "" : "disabled")">
+                                <button type="button" class="page-link" @onclick="NextPage" disabled="@(currentPage >= totalPages)">Next</button>
+                            </li>
+                        </ul>
+                    </nav>
+                }
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    private const int PageSize = 20;
+
+    private readonly List<CategoryDto> categories = [];
+    private readonly CategoryForm form = new();
+    private int? editingId;
+    private string? message;
+    private int currentPage = 1;
+    private int totalPages = 1;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        categories.Clear();
+        var result = await Catalog.GetCategoriesAsync(page: currentPage, pageSize: PageSize);
+        categories.AddRange(result.Items);
+        totalPages = Math.Max(result.TotalPages, 1);
+        if (currentPage > totalPages)
+        {
+            currentPage = totalPages;
+            await LoadAsync();
+        }
+    }
+
+    private async Task PreviousPage()
+    {
+        if (currentPage <= 1) return;
+        currentPage--;
+        await LoadAsync();
+    }
+
+    private async Task NextPage()
+    {
+        if (currentPage >= totalPages) return;
+        currentPage++;
+        await LoadAsync();
+    }
+
+    private void Edit(CategoryDto row)
+    {
+        editingId = row.Id;
+        form.Name = row.Name;
+        form.Description = row.Description;
+        message = null;
+    }
+
+    private async Task SaveAsync()
+    {
+        if (string.IsNullOrWhiteSpace(form.Name))
+        {
+            message = "Category name is required.";
+            return;
+        }
+
+        var dto = new CategoryDto
+        {
+            Name = form.Name.Trim(),
+            Description = form.Description.Trim()
+        };
+
+        try
+        {
+            if (editingId is null)
+            {
+                await Catalog.CreateCategoryAsync(dto);
+                message = "Category created.";
+                currentPage = 1;
+            }
+            else
+            {
+                await Catalog.UpdateCategoryAsync(editingId.Value, dto);
+                message = "Category updated.";
+            }
+        }
+        catch (HttpRequestException ex)
+        {
+            message = $"Failed to save category: {ex.Message}";
+            return;
+        }
+
+        await LoadAsync();
+        ResetForm();
+    }
+
+    private async Task DeleteAsync(int id)
+    {
+        try
+        {
+            await Catalog.DeleteCategoryAsync(id);
+            message = "Category deleted.";
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.Conflict)
+        {
+            message = "This category still has products and cannot be deleted.";
+            return;
+        }
+        catch (HttpRequestException ex)
+        {
+            message = $"Failed to delete category: {ex.Message}";
+            return;
+        }
+
+        await LoadAsync();
+    }
+
+    private void ResetForm()
+    {
+        editingId = null;
+        form.Name = string.Empty;
+        form.Description = string.Empty;
+    }
+
+    private sealed class CategoryForm
+    {
+        public string Name { get; set; } = string.Empty;
+        public string Description { get; set; } = string.Empty;
+    }
+}
